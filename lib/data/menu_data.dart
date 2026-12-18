@@ -4,6 +4,10 @@ class Product {
   final int id;
   final String name, detail, image, category, tag;
   final double price;
+  final String kdBrg;
+  final String satuan;
+  final int stok;
+  final int berat;
 
   Product(
     this.id,
@@ -12,8 +16,68 @@ class Product {
     this.price,
     this.category,
     this.tag,
-    this.image,
-  );
+    this.image, {
+    this.kdBrg = '',
+    this.satuan = 'Cup',
+    this.stok = 100,
+    this.berat = 300,
+  });
+
+  factory Product.fromJson(Map<String, dynamic> json) {
+    final kdBrg = _stringValue(json['kd_brg']);
+    final id =
+        _intValue(json['id'] ?? json['id_brg']) ??
+        _intValue(kdBrg) ??
+        _stableId(kdBrg);
+    final imageUrl = _stringValue(json['gambar_url']);
+
+    return Product(
+      id,
+      _stringValue(json['nm_brg']),
+      _stringValue(json['detail']),
+      _doubleValue(json['harga']),
+      _stringValue(json['category'], fallback: 'Other'),
+      _stringValue(json['tag']),
+      imageUrl.isNotEmpty ? imageUrl : _stringValue(json['gambar']),
+      kdBrg: kdBrg,
+      satuan: _stringValue(json['satuan'], fallback: 'Cup'),
+      stok: _intValue(json['stok']) ?? 100,
+      berat: _intValue(json['berat']) ?? 300,
+    );
+  }
+
+  static String _stringValue(Object? value, {String fallback = ''}) =>
+      value == null ? fallback : value.toString();
+
+  static double _doubleValue(Object? value) {
+    if (value is num) return value.toDouble();
+    return num.tryParse(value?.toString().trim() ?? '')?.toDouble() ?? 0;
+  }
+
+  static int? _intValue(Object? value) {
+    if (value is int) return value;
+    if (value is num) return value.toInt();
+    final stringValue = value?.toString().trim();
+    if (stringValue == null || stringValue.isEmpty) return null;
+    return int.tryParse(stringValue) ?? num.tryParse(stringValue)?.toInt();
+  }
+
+  static int _stableId(String value) {
+    var hash = 0x811c9dc5;
+    for (final codeUnit in value.codeUnits) {
+      hash = ((hash ^ codeUnit) * 0x01000193) & 0x7fffffff;
+    }
+    return hash == 0 ? 1 : hash;
+  }
+}
+
+List<Product> activeProducts = [];
+
+Product? findProductById(int id) {
+  for (final product in activeProducts) {
+    if (product.id == id) return product;
+  }
+  return null;
 }
 
 final List<Product> products = [

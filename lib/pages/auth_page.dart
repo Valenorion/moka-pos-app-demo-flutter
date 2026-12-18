@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
+import '../admin/admin_login_page.dart';
+import '../models/user_model.dart';
 import 'dashboard_page.dart';
+import '../services/auth_service.dart';
+import '../theme/moka_motion.dart';
 
 // Warna Bawaan Y2K/MOKA
 class LoginColors {
@@ -111,6 +114,9 @@ class PixelButton extends StatefulWidget {
   final Color shadowColor;
   final VoidCallback onTap;
   final String? suffixIcon;
+  final Widget? leading;
+  final bool enabled;
+  final bool isLoading;
 
   const PixelButton({
     super.key,
@@ -120,6 +126,9 @@ class PixelButton extends StatefulWidget {
     required this.shadowColor,
     required this.onTap,
     this.suffixIcon,
+    this.leading,
+    this.enabled = true,
+    this.isLoading = false,
   });
 
   @override
@@ -128,62 +137,85 @@ class PixelButton extends StatefulWidget {
 
 class _PixelButtonState extends State<PixelButton> {
   bool _isHovered = false;
-  bool _isPressed = false;
 
   @override
   Widget build(BuildContext context) {
-    final double shadowOffset = _isPressed ? 1.0 : (_isHovered ? 3.0 : 5.0);
-    final double translation = 5.0 - shadowOffset;
-
-    return MouseRegion(
-      onEnter: (_) => setState(() => _isHovered = true),
-      onExit: (_) => setState(() => _isHovered = false),
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(
-        onTapDown: (_) => setState(() => _isPressed = true),
-        onTapUp: (_) {
-          setState(() => _isPressed = false);
-          widget.onTap();
-        },
-        onTapCancel: () => setState(() => _isPressed = false),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 80),
-          transform: Matrix4.translationValues(translation, translation, 0),
-          height: 55,
-          width: double.infinity,
-          decoration: BoxDecoration(
-            color: widget.backgroundColor,
-            border: Border.all(color: LoginColors.mochaDark, width: 1.5),
-            boxShadow: [
-              BoxShadow(
-                color: widget.shadowColor,
-                offset: Offset(shadowOffset, shadowOffset),
+    return IgnorePointer(
+      ignoring: !widget.enabled || widget.isLoading,
+      child: MouseRegion(
+        onEnter: (_) => setState(() => _isHovered = true),
+        onExit: (_) => setState(() => _isHovered = false),
+        cursor: widget.enabled && !widget.isLoading
+            ? SystemMouseCursors.click
+            : SystemMouseCursors.basic,
+        child: MokaRetroPress(
+          onPressed: widget.enabled && !widget.isLoading
+              ? widget.onTap
+              : null,
+          builder: (context, pressed) {
+            final double shadowOffset = pressed
+                ? 1.0
+                : (_isHovered ? 3.0 : 5.0);
+            final double translation = 5.0 - shadowOffset;
+            return AnimatedContainer(
+              duration: MokaMotion.durationOf(context, MokaMotion.micro),
+              transform: Matrix4.translationValues(
+                translation,
+                translation,
+                0,
               ),
-            ],
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Text(
-                widget.text,
-                style: GoogleFonts.pixelifySans(
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                  color: widget.textColor,
-                ),
-              ),
-              if (widget.suffixIcon != null) ...[
-                const SizedBox(width: 6),
-                Text(
-                  widget.suffixIcon!,
-                  style: GoogleFonts.dmSans(
-                    fontSize: 20,
-                    color: widget.textColor,
+              height: 55,
+              width: double.infinity,
+              decoration: BoxDecoration(
+                color: widget.backgroundColor,
+                border: Border.all(color: LoginColors.mochaDark, width: 1.5),
+                boxShadow: [
+                  BoxShadow(
+                    color: widget.shadowColor,
+                    offset: Offset(shadowOffset, shadowOffset),
                   ),
-                ),
-              ],
-            ],
-          ),
+                ],
+              ),
+              child: widget.isLoading
+                  ? Center(
+                      child: SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: widget.textColor,
+                        ),
+                      ),
+                    )
+                  : Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      if (widget.leading != null) ...[
+                        widget.leading!,
+                        const SizedBox(width: 8),
+                      ],
+                      Text(
+                        widget.text,
+                        style: GoogleFonts.pixelifySans(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                          color: widget.textColor,
+                        ),
+                      ),
+                      if (widget.suffixIcon != null) ...[
+                        const SizedBox(width: 6),
+                        Text(
+                          widget.suffixIcon!,
+                          style: GoogleFonts.dmSans(
+                            fontSize: 20,
+                            color: widget.textColor,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+            );
+          },
         ),
       ),
     );
@@ -200,65 +232,189 @@ class AuthPage extends StatefulWidget {
 class _AuthPageState extends State<AuthPage> {
   final _userCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
+  final _nameCtrl = TextEditingController();
+  final _emailCtrl = TextEditingController();
 
   bool isLoginMode = true;
   bool showPassword = false;
   bool showSuccessMessage = false;
+  bool _isLoading = false;
+  bool _isGoogleLoading = false;
 
-  void _handleSubmit() async {
-    final prefs = await SharedPreferences.getInstance();
-    if (!mounted) return;
-    if (isLoginMode) {
-      final savedUser = prefs.getString('user') ?? 'Valen';
-      final savedPass = prefs.getString('pass') ?? '123';
+  @override
+  void dispose() {
+    _userCtrl.dispose();
+    _passCtrl.dispose();
+    _nameCtrl.dispose();
+    _emailCtrl.dispose();
+    super.dispose();
+  }
 
-      if (_userCtrl.text.isNotEmpty &&
-          _userCtrl.text == savedUser &&
-          _passCtrl.text == savedPass) {
-        await prefs.setBool('isLoggedIn', true);
+  Future<void> _handleSubmit() async {
+    if (_isLoading) return;
+    if (_userCtrl.text.trim().isEmpty || _passCtrl.text.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('ID Kasir dan PIN wajib diisi.')),
+      );
+      return;
+    }
 
-        setState(() => showSuccessMessage = true);
-        Future.delayed(const Duration(milliseconds: 800), () {
-          if (mounted) {
-            Navigator.pushReplacement(
-              context,
-              MaterialPageRoute(builder: (_) => const DashboardPage()),
-            );
-          }
-        });
+    setState(() => _isLoading = true);
+    try {
+      if (isLoginMode) {
+        final user = await AuthService.login(
+          userId: _userCtrl.text.trim(),
+          password: _passCtrl.text,
+          portal: 'kasir',
+        );
+        await _completeKasirLogin(user);
       } else {
+        await AuthService.register(
+          userId: _userCtrl.text.trim(),
+          name: _nameCtrl.text.trim().isEmpty ? null : _nameCtrl.text.trim(),
+          email: _emailCtrl.text.trim().isEmpty ? null : _emailCtrl.text.trim(),
+          password: _passCtrl.text,
+        );
+        if (!mounted) return;
+        setState(() {
+          isLoginMode = true;
+          showSuccessMessage = false;
+          _passCtrl.clear();
+        });
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Akses Ditolak! Default ID Kasir: Valen | PIN: 123'),
-            backgroundColor: LoginColors.mochaDark,
+            content: Text('Registrasi berhasil. Silakan login.'),
+            backgroundColor: Colors.green,
           ),
         );
       }
-    } else {
-      if (_userCtrl.text.isEmpty || _passCtrl.text.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Mohon isi semua data kredensial!')),
-        );
-        return;
-      }
-
-      await prefs.setString('user', _userCtrl.text);
-      await prefs.setString('pass', _passCtrl.text);
-
+    } on Exception catch (error) {
       if (!mounted) return;
-
-      setState(() {
-        isLoginMode = true;
-        _passCtrl.clear();
-      });
-
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Registrasi kasir berhasil! Silakan Login ke sistem.'),
-          backgroundColor: Colors.green,
+        SnackBar(
+          content: Text(error.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: LoginColors.mochaDark,
         ),
       );
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
     }
+  }
+
+  Future<void> _handleGoogleLogin() async {
+    if (_isLoading || !isLoginMode) return;
+    setState(() {
+      _isLoading = true;
+      _isGoogleLoading = true;
+    });
+    try {
+      final user = await AuthService.loginWithGoogle();
+      if (user != null) await _completeKasirLogin(user);
+    } on Exception catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(error.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: LoginColors.mochaDark,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _isGoogleLoading = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _completeKasirLogin(UserModel user) async {
+    if (user.hakAkses == 1) {
+      await AuthService.clearSession();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Akun Admin tidak dapat masuk melalui Portal Kasir.'),
+          backgroundColor: LoginColors.mochaDark,
+        ),
+      );
+      return;
+    }
+    await _completeLogin();
+  }
+
+  Future<void> _completeLogin() async {
+    if (!mounted) return;
+    setState(() => showSuccessMessage = true);
+    await Future.delayed(const Duration(milliseconds: 800));
+    if (!mounted) return;
+    Navigator.pushReplacement(
+      context,
+      MokaPageRoute(
+        context: context,
+        builder: (_) => const DashboardPage(),
+      ),
+    );
+  }
+
+  Widget _buildOptionalField({
+    required TextEditingController controller,
+    required String label,
+    required String hint,
+    TextInputType? keyboardType,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: GoogleFonts.dmSans(
+            fontSize: 12,
+            fontWeight: FontWeight.bold,
+            color: LoginColors.mocha,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Container(
+          height: 55,
+          decoration: BoxDecoration(
+            color: LoginColors.white,
+            borderRadius: BorderRadius.circular(17),
+            border: Border.all(color: LoginColors.line),
+          ),
+          child: Row(
+            children: [
+              const SizedBox(width: 16),
+              const PixelIcon7x7(
+                name: 'user',
+                size: 21,
+                color: LoginColors.mocha,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: TextField(
+                  controller: controller,
+                  keyboardType: keyboardType,
+                  style: GoogleFonts.dmSans(
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                    color: LoginColors.mocha,
+                  ),
+                  decoration: InputDecoration(
+                    hintText: hint,
+                    hintStyle: GoogleFonts.dmSans(
+                      color: const Color(0xFFB7A9A4),
+                      fontWeight: FontWeight.normal,
+                    ),
+                    border: InputBorder.none,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
   }
 
   @override
@@ -331,7 +487,12 @@ class _AuthPageState extends State<AuthPage> {
                           const SizedBox(height: 35),
 
                           AnimatedSwitcher(
-                            duration: const Duration(milliseconds: 300),
+                            duration: MokaMotion.durationOf(
+                              context,
+                              MokaMotion.medium,
+                            ),
+                            switchInCurve: MokaMotion.easeOut,
+                            switchOutCurve: MokaMotion.easeIn,
                             transitionBuilder:
                                 (Widget child, Animation<double> animation) {
                                   return FadeTransition(
@@ -445,6 +606,22 @@ class _AuthPageState extends State<AuthPage> {
                               ],
                             ),
                           ),
+
+                          if (!isLoginMode) ...[
+                            const SizedBox(height: 16),
+                            _buildOptionalField(
+                              controller: _nameCtrl,
+                              label: 'Nama Lengkap (opsional)',
+                              hint: 'Nama kasir',
+                            ),
+                            const SizedBox(height: 16),
+                            _buildOptionalField(
+                              controller: _emailCtrl,
+                              label: 'Email (opsional)',
+                              hint: 'nama@contoh.com',
+                              keyboardType: TextInputType.emailAddress,
+                            ),
+                          ],
 
                           const SizedBox(height: 20),
 
@@ -574,6 +751,8 @@ class _AuthPageState extends State<AuthPage> {
                             textColor: LoginColors.mochaDark,
                             shadowColor: LoginColors.mochaDark,
                             onTap: _handleSubmit,
+                            enabled: !_isLoading,
+                            isLoading: _isLoading && !_isGoogleLoading,
                           ),
 
                           const SizedBox(height: 20),
@@ -588,7 +767,9 @@ class _AuthPageState extends State<AuthPage> {
                                   horizontal: 12,
                                 ),
                                 child: Text(
-                                  'SISTEM INTERNAL',
+                                  isLoginMode
+                                      ? 'ATAU MASUK DENGAN'
+                                      : 'SISTEM INTERNAL',
                                   style: GoogleFonts.pixelifySans(
                                     fontSize: 9,
                                     color: const Color(0xFFB2A39E),
@@ -603,6 +784,24 @@ class _AuthPageState extends State<AuthPage> {
 
                           const SizedBox(height: 20),
 
+                          if (isLoginMode) ...[
+                            PixelButton(
+                              text: 'Masuk dengan Google',
+                              leading: Image.asset(
+                                'assets/images/google_logo.png',
+                                width: 20,
+                                height: 20,
+                              ),
+                              backgroundColor: LoginColors.white,
+                              textColor: LoginColors.mocha,
+                              shadowColor: LoginColors.pink,
+                              enabled: !_isLoading,
+                              isLoading: _isGoogleLoading,
+                              onTap: _handleGoogleLogin,
+                            ),
+                            const SizedBox(height: 20),
+                          ],
+
                           PixelButton(
                             text: isLoginMode
                                 ? 'Registrasi Staf Baru'
@@ -610,6 +809,7 @@ class _AuthPageState extends State<AuthPage> {
                             backgroundColor: LoginColors.mocha,
                             textColor: LoginColors.white,
                             shadowColor: LoginColors.pink,
+                            enabled: !_isLoading,
                             onTap: () {
                               setState(() {
                                 isLoginMode = !isLoginMode;
@@ -617,6 +817,33 @@ class _AuthPageState extends State<AuthPage> {
                               });
                             },
                           ),
+
+                          if (isLoginMode)
+                            Align(
+                              alignment: Alignment.center,
+                              child: TextButton(
+                                onPressed: _isLoading
+                                    ? null
+                                    : () {
+                                        Navigator.push(
+                                          context,
+                                          MokaPageRoute(
+                                            context: context,
+                                            builder: (_) =>
+                                                const AdminLoginPage(),
+                                          ),
+                                        );
+                                      },
+                                child: Text(
+                                  'Portal Admin',
+                                  style: GoogleFonts.dmSans(
+                                    fontSize: 11,
+                                    color: LoginColors.mochaMuted,
+                                    decoration: TextDecoration.underline,
+                                  ),
+                                ),
+                              ),
+                            ),
 
                           const Spacer(),
 

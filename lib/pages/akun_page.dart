@@ -1,25 +1,208 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
-import 'moka_theme.dart';
+import '../theme/moka_theme.dart';
+import '../theme/moka_motion.dart';
 import 'auth_page.dart';
+import '../models/user_model.dart';
+import '../services/auth_service.dart';
 
-class AkunPage extends StatelessWidget {
+class AkunPage extends StatefulWidget {
   const AkunPage({super.key});
 
-  void _logout(BuildContext context) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('isLoggedIn', false); // Hapus status login
-    await prefs.remove('cartIds'); // Bersihkan keranjang kasir saat logout
+  @override
+  State<AkunPage> createState() => _AkunPageState();
+}
 
-    if (context.mounted) {
+class _AkunPageState extends State<AkunPage> {
+  UserModel? _session;
+  bool _isLoadingSession = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSession();
+  }
+
+  Future<void> _loadSession() async {
+    final session = await AuthService.getSession();
+    if (!mounted) return;
+    setState(() {
+      _session = session;
+      _isLoadingSession = false;
+    });
+  }
+
+  Future<void> _logout(BuildContext context) async {
+    await AuthService.logout();
+    if (mounted && context.mounted) {
       Navigator.pushAndRemoveUntil(
         context,
-        MaterialPageRoute(builder: (_) => const AuthPage()),
+        MokaPageRoute(
+          context: context,
+          builder: (_) => const AuthPage(),
+        ),
         (route) => false,
       );
     }
+  }
+
+  Future<void> _showUpdateDialog() async {
+    final session = _session ?? await AuthService.getSession();
+    if (!mounted) return;
+    if (session == null || session.id <= 0) {
+      _showSystemMsg(
+        context,
+        'Sesi akun lama tidak memiliki ID server. Silakan login ulang.',
+      );
+      return;
+    }
+
+    final userIdCtrl = TextEditingController(text: session.userId);
+    final nameCtrl = TextEditingController(text: session.name);
+    final emailCtrl = TextEditingController(text: session.email);
+    final oldPasswordCtrl = TextEditingController();
+    final newPasswordCtrl = TextEditingController();
+    var saving = false;
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (_, setDialogState) => AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
+          title: Text(
+            'Update Akun',
+            style: GoogleFonts.dmSans(
+              fontWeight: FontWeight.bold,
+              color: MokaColors.brown,
+            ),
+          ),
+          content: SizedBox(
+            width: 380,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: userIdCtrl,
+                    decoration: const InputDecoration(labelText: 'Username'),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: nameCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Nama Lengkap',
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: emailCtrl,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: const InputDecoration(labelText: 'Email'),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: oldPasswordCtrl,
+                    obscureText: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Password Lama (opsional)',
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: newPasswordCtrl,
+                    obscureText: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Password Baru (opsional)',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: saving ? null : () => Navigator.pop(dialogContext),
+              child: const Text('Batal'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: MokaColors.brown,
+                foregroundColor: MokaColors.pinkSoft,
+              ),
+              onPressed: saving
+                  ? null
+                  : () async {
+                      final userId = userIdCtrl.text.trim();
+                      if (userId.isEmpty) {
+                        _showSystemMsg(context, 'Username tidak boleh kosong.');
+                        return;
+                      }
+                      final oldPassword = oldPasswordCtrl.text;
+                      final newPassword = newPasswordCtrl.text;
+                      if (newPassword.isNotEmpty && oldPassword.isEmpty) {
+                        _showSystemMsg(
+                          context,
+                          'Isi password lama untuk mengganti password.',
+                        );
+                        return;
+                      }
+
+                      setDialogState(() => saving = true);
+                      try {
+                        final updated = await AuthService.updateUser(
+                          id: session.id,
+                          userId: userId == session.userId ? null : userId,
+                          name: nameCtrl.text == session.name
+                              ? null
+                              : nameCtrl.text.trim(),
+                          email: emailCtrl.text == session.email
+                              ? null
+                              : emailCtrl.text.trim(),
+                          oldPassword: newPassword.isEmpty ? null : oldPassword,
+                          newPassword: newPassword.isEmpty ? null : newPassword,
+                        );
+                        if (!mounted) return;
+                        setState(() => _session = updated);
+                        if (dialogContext.mounted) {
+                          Navigator.pop(dialogContext);
+                        }
+                        _showSystemMsg(context, 'Akun berhasil diperbarui.');
+                      } on Exception catch (error) {
+                        if (dialogContext.mounted) {
+                          setDialogState(() => saving = false);
+                        }
+                        if (mounted) {
+                          _showSystemMsg(
+                            context,
+                            error.toString().replaceFirst('Exception: ', ''),
+                          );
+                        }
+                      }
+                    },
+              child: saving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: MokaColors.pinkSoft,
+                      ),
+                    )
+                  : const Text('Simpan'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    userIdCtrl.dispose();
+    nameCtrl.dispose();
+    emailCtrl.dispose();
+    oldPasswordCtrl.dispose();
+    newPasswordCtrl.dispose();
   }
 
   @override
@@ -87,7 +270,11 @@ class AkunPage extends StatelessWidget {
                         ),
                       ),
                       Text(
-                        'Valen',
+                        _isLoadingSession
+                            ? 'Memuat profil...'
+                            : (_session?.name.isNotEmpty ?? false)
+                            ? _session!.name
+                            : _session?.userId ?? 'Kasir',
                         style: GoogleFonts.dmSans(
                           fontSize: 22,
                           fontWeight: FontWeight.bold,
@@ -106,7 +293,9 @@ class AkunPage extends StatelessWidget {
                           border: Border.all(color: MokaColors.pink),
                         ),
                         child: Text(
-                          'ID: MKA-08403 • SHIFT PAGI',
+                          _session == null
+                              ? 'ID: sesi belum tersedia'
+                              : 'ID: ${_session!.userId} • HAK AKSES ${_session!.hakAkses}',
                           style: GoogleFonts.vt323(
                             fontSize: 14,
                             fontWeight: FontWeight.bold,
@@ -121,6 +310,25 @@ class AkunPage extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 32),
+          if (!_isLoadingSession && (_session == null || _session!.id <= 0))
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(bottom: 20),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFF0F0),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Colors.red.shade200),
+              ),
+              child: Text(
+                'Sesi akun belum terhubung ke server. Silakan login ulang '
+                'sebelum memperbarui profil.',
+                style: GoogleFonts.dmSans(
+                  color: MokaColors.brown,
+                  fontSize: 13,
+                ),
+              ),
+            ),
 
           Text(
             'Operasional',
@@ -132,6 +340,11 @@ class AkunPage extends StatelessWidget {
           ),
           const SizedBox(height: 12),
 
+          _HoverableMenuTile(
+            icon: Icons.manage_accounts,
+            title: 'Update Akun',
+            onTap: _showUpdateDialog,
+          ),
           _HoverableMenuTile(
             icon: Icons.point_of_sale,
             title: 'Rekap Laci Uang (End of Day)',
@@ -182,10 +395,10 @@ class AkunPage extends StatelessWidget {
           const SizedBox(height: 16),
           MouseRegion(
             cursor: SystemMouseCursors.click,
-            child: GestureDetector(
+            child: MokaPressable(
               onTap: () => _logout(context),
               child: AnimatedContainer(
-                duration: const Duration(milliseconds: 200),
+                duration: MokaMotion.durationOf(context, MokaMotion.short),
                 padding: const EdgeInsets.symmetric(vertical: 16),
                 decoration: BoxDecoration(
                   color: const Color(0xFFFFF0F0),
@@ -259,10 +472,10 @@ class _HoverableMenuTileState extends State<_HoverableMenuTile> {
       onEnter: (_) => setState(() => _isHovered = true),
       onExit: (_) => setState(() => _isHovered = false),
       cursor: SystemMouseCursors.click,
-      child: GestureDetector(
+      child: MokaPressable(
         onTap: widget.onTap,
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
+          duration: MokaMotion.durationOf(context, MokaMotion.short),
           margin: const EdgeInsets.only(bottom: 12),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
           transform: Matrix4.translationValues(_isHovered ? 5 : 0, 0, 0),

@@ -4,9 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../admin/admin_shell_page.dart';
 import 'auth_page.dart';
 import 'dashboard_page.dart';
-import 'moka_theme.dart'; // Menggunakan tema warna konsisten MOKA
+import '../theme/moka_motion.dart';
+import '../theme/moka_theme.dart'; // Menggunakan tema warna konsisten MOKA
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -55,12 +57,20 @@ class _SplashScreenState extends State<SplashScreen>
       if (isLoggedIn) {
         Navigator.pushReplacement(
           context,
-          MaterialPageRoute(builder: (_) => const DashboardPage()),
+          MokaPageRoute(
+            context: context,
+            builder: (_) => (prefs.getInt('userHakAkses') ?? 0) == 1
+                ? const AdminShellPage()
+                : const DashboardPage(),
+          ),
         );
       } else {
         Navigator.pushReplacement(
           context,
-          MaterialPageRoute(builder: (_) => const AuthPage()),
+          MokaPageRoute(
+            context: context,
+            builder: (_) => const AuthPage(),
+          ),
         );
       }
     }

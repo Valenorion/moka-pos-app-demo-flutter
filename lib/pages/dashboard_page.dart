@@ -6,7 +6,8 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import 'moka_theme.dart';
+import '../theme/moka_theme.dart';
+import '../theme/moka_motion.dart';
 import 'checkout_page.dart';
 import 'auth_page.dart';
 
@@ -14,7 +15,10 @@ import 'menu_page.dart';
 import 'pesanan_page.dart';
 import 'akun_page.dart';
 
-import 'menu_data.dart';
+import '../data/menu_data.dart';
+import '../services/auth_service.dart';
+import '../services/produk_service.dart';
+import '../widgets/product_image.dart';
 
 String formatRupiah(double number) {
   String result = number.toInt().toString().replaceAll(
@@ -259,11 +263,11 @@ class _CategoryButtonWidgetState extends State<CategoryButtonWidget> {
       onEnter: (_) => setState(() => _isHovered = true),
       onExit: (_) => setState(() => _isHovered = false),
       cursor: SystemMouseCursors.click,
-      child: GestureDetector(
+      child: MokaPressable(
         onTap: widget.onTap,
         child: AnimatedScale(
           scale: _isHovered ? 1.05 : 1.0,
-          duration: const Duration(milliseconds: 150),
+          duration: MokaMotion.durationOf(context, MokaMotion.micro),
           child: Column(
             children: [
               AnimatedContainer(
@@ -340,35 +344,38 @@ class _HoverableNavItemState extends State<HoverableNavItem> {
       onEnter: (_) => setState(() => _isHovered = true),
       onExit: (_) => setState(() => _isHovered = false),
       cursor: SystemMouseCursors.click,
-      child: GestureDetector(
+      child: MokaPressable(
         onTap: widget.onTap,
         child: AnimatedScale(
           scale: _isHovered ? 1.1 : 1.0,
-          duration: const Duration(milliseconds: 150),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                widget.icon,
-                color: widget.isActive || _isHovered
-                    ? MokaColors.brown
-                    : Colors.grey.shade400,
-                size: 26,
-              ),
-              const SizedBox(height: 4),
-              Text(
-                widget.label,
-                style: GoogleFonts.dmSans(
-                  fontSize: 10,
-                  fontWeight: widget.isActive
-                      ? FontWeight.bold
-                      : FontWeight.normal,
+          duration: MokaMotion.durationOf(context, MokaMotion.micro),
+          child: MokaTabTransition(
+            index: widget.isActive ? 1 : 0,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  widget.icon,
                   color: widget.isActive || _isHovered
                       ? MokaColors.brown
-                      : Colors.grey.shade500,
+                      : Colors.grey.shade400,
+                  size: 26,
                 ),
-              ),
-            ],
+                const SizedBox(height: 4),
+                Text(
+                  widget.label,
+                  style: GoogleFonts.dmSans(
+                    fontSize: 10,
+                    fontWeight: widget.isActive
+                        ? FontWeight.bold
+                        : FontWeight.normal,
+                    color: widget.isActive || _isHovered
+                        ? MokaColors.brown
+                        : Colors.grey.shade500,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -511,10 +518,10 @@ class _ProductCardItemState extends State<ProductCardItem> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
-              child: GestureDetector(
+              child: MokaPressable(
                 onTap: widget.onAddTap,
                 child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 200),
+                  duration: MokaMotion.durationOf(context, MokaMotion.short),
                   decoration: BoxDecoration(
                     color: MokaColors.cream,
                     borderRadius: BorderRadius.circular(20),
@@ -530,34 +537,41 @@ class _ProductCardItemState extends State<ProductCardItem> {
                             ),
                           ]
                         : [],
-                    image: DecorationImage(
-                      image: AssetImage(widget.product.image),
-                      fit: BoxFit.cover,
-                    ),
                   ),
-                  alignment: Alignment.topLeft,
-                  padding: const EdgeInsets.all(8),
-                  child: widget.product.tag.isNotEmpty
-                      ? Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 2,
-                          ),
-                          color: MokaColors.white,
-                          child: Text(
-                            widget.product.tag,
-                            style: GoogleFonts.vt323(
-                              fontSize: 10,
-                              color: MokaColors.brown,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      ProductImage(
+                        imagePath: widget.product.image,
+                        fit: BoxFit.cover,
+                        borderRadius: BorderRadius.circular(17),
+                      ),
+                      if (widget.product.tag.isNotEmpty)
+                        Positioned(
+                          top: 8,
+                          left: 8,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            color: MokaColors.white,
+                            child: Text(
+                              widget.product.tag,
+                              style: GoogleFonts.vt323(
+                                fontSize: 10,
+                                color: MokaColors.brown,
+                              ),
                             ),
                           ),
-                        )
-                      : null,
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ),
             const SizedBox(height: 8),
-            GestureDetector(
+            MokaPressable(
               onTap: widget.onImageOrTitleTap,
               child: Text(
                 widget.product.name,
@@ -599,12 +613,15 @@ class _DashboardPageState extends State<DashboardPage> {
   bool _showScrollToTop = false;
 
   List<Product> cart = [];
+  List<Product> _products = [];
+  bool _isLoadingProducts = true;
+  String? _productsError;
   String _selectedCategory = 'Popular';
 
   @override
   void initState() {
     super.initState();
-    _loadCart();
+    _fetchProducts();
 
     _scrollController.addListener(() {
       if (_scrollController.offset > 250 && !_showScrollToTop) {
@@ -622,9 +639,34 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   Future<void> _refreshData() async {
-    await Future.delayed(const Duration(milliseconds: 1500));
-    await _loadCart();
-    setState(() {});
+    await _fetchProducts();
+  }
+
+  Future<void> _fetchProducts() async {
+    if (mounted) {
+      setState(() {
+        _isLoadingProducts = true;
+        _productsError = null;
+      });
+    }
+
+    try {
+      final fetchedProducts = await ProdukService.fetchProduk();
+      activeProducts = fetchedProducts;
+      if (!mounted) return;
+      setState(() {
+        _products = fetchedProducts;
+        _isLoadingProducts = false;
+        _productsError = null;
+      });
+      await _loadCart();
+    } on Exception catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _isLoadingProducts = false;
+        _productsError = error.toString().replaceFirst('Exception: ', '');
+      });
+    }
   }
 
   Future<void> _loadCart() async {
@@ -633,13 +675,17 @@ class _DashboardPageState extends State<DashboardPage> {
     List<Product> loadedCart = [];
     for (String idStr in savedCartIds) {
       final id = int.tryParse(idStr);
-      try {
-        final p = products.firstWhere((prod) => prod.id == id);
-        loadedCart.add(p);
-      } catch (e) {
-        debugPrint(e.toString());
-      }
+      if (id == null) continue;
+      final product = findProductById(id);
+      if (product != null) loadedCart.add(product);
     }
+    if (loadedCart.length != savedCartIds.length) {
+      await prefs.setStringList(
+        'cartIds',
+        loadedCart.map((product) => product.id.toString()).toList(),
+      );
+    }
+    if (!mounted) return;
     setState(() => cart = loadedCart);
   }
 
@@ -669,7 +715,10 @@ class _DashboardPageState extends State<DashboardPage> {
   void _navigateToCheckout() async {
     await Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => CheckoutPage(cart: cart)),
+      MokaPageRoute(
+        context: context,
+        builder: (_) => CheckoutPage(cart: cart),
+      ),
     );
     _loadCart();
   }
@@ -683,7 +732,7 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   void _showDescription(Product p) {
-    showDialog(
+    showMokaDialog(
       context: context,
       builder: (_) => Dialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
@@ -695,14 +744,12 @@ class _DashboardPageState extends State<DashboardPage> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                ClipRRect(
+                ProductImage(
+                  imagePath: p.image,
+                  height: 200,
+                  width: double.infinity,
+                  fit: BoxFit.cover,
                   borderRadius: BorderRadius.circular(16),
-                  child: Image.asset(
-                    p.image,
-                    height: 200,
-                    width: double.infinity,
-                    fit: BoxFit.cover,
-                  ),
                 ),
                 const SizedBox(height: 16),
                 Text(
@@ -772,7 +819,7 @@ class _DashboardPageState extends State<DashboardPage> {
     String? url,
     String? btnText,
   }) {
-    showDialog(
+    showMokaDialog(
       context: context,
       builder: (_) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
@@ -824,88 +871,14 @@ class _DashboardPageState extends State<DashboardPage> {
     );
   }
 
-  void _showUpdatePasswordDialog() async {
-    final prefs = await SharedPreferences.getInstance();
-    final currentUser = prefs.getString('user') ?? 'Valen';
-
-    final userCtrl = TextEditingController(text: currentUser);
-    final passCtrl = TextEditingController();
-
-    if (!mounted) return;
-
-    showDialog(
-      context: context,
-      builder: (_) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Row(
-          children: [
-            const Icon(Icons.lock_reset, color: MokaColors.pink),
-            const SizedBox(width: 10),
-            Text(
-              'Update Account',
-              style: GoogleFonts.dmSans(fontWeight: FontWeight.bold),
-            ),
-          ],
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: userCtrl,
-              decoration: const InputDecoration(labelText: 'Username Baru'),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: passCtrl,
-              obscureText: true,
-              decoration: const InputDecoration(labelText: 'Password Baru'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Batal', style: TextStyle(color: Colors.grey)),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: MokaColors.brown),
-            onPressed: () async {
-              if (userCtrl.text.isEmpty || passCtrl.text.isEmpty) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Username dan Password tidak boleh kosong!'),
-                  ),
-                );
-                return;
-              }
-              final navigator = Navigator.of(context);
-              final messenger = ScaffoldMessenger.of(context);
-
-              await prefs.setString('user', userCtrl.text);
-              await prefs.setString('pass', passCtrl.text);
-
-              navigator.pop();
-              messenger.showSnackBar(
-                const SnackBar(
-                  content: Text('Sukses! Silakan gunakan kredensial baru.'),
-                  backgroundColor: Colors.green,
-                ),
-              );
-            },
-            child: const Text(
-              'Simpan',
-              style: TextStyle(color: MokaColors.pinkSoft),
-            ),
-          ),
-        ],
-      ),
-    );
+  void _openAccountSettings() {
+    setState(() => _currentIndex = 4);
   }
 
   Widget _buildHomeTab() {
     List<Product> filteredProducts = _selectedCategory == 'Popular'
-        ? products
-        : products.where((p) => p.category == _selectedCategory).toList();
+        ? _products
+        : _products.where((p) => p.category == _selectedCategory).toList();
 
     return RefreshIndicator(
       color: MokaColors.pink,
@@ -999,18 +972,16 @@ class _DashboardPageState extends State<DashboardPage> {
                         btnText: 'Buka Maps',
                       );
                     } else if (val == 'update') {
-                      _showUpdatePasswordDialog();
+                      _openAccountSettings();
                     } else if (val == 'logout') {
                       final navigator = Navigator.of(context);
-                      final prefs = await SharedPreferences.getInstance();
-
-                      await prefs.setBool('isLoggedIn', false);
-                      await prefs.remove('cartIds');
-
-                      navigator.pushAndRemoveUntil(
-                        MaterialPageRoute(builder: (_) => const AuthPage()),
-                        (route) => false,
+                      final authRoute = MokaPageRoute(
+                        context: context,
+                        builder: (_) => const AuthPage(),
                       );
+                      await AuthService.logout();
+                      if (!mounted) return;
+                      navigator.pushAndRemoveUntil(authRoute, (route) => false);
                     }
                   },
                   itemBuilder: (context) => [
@@ -1053,10 +1024,7 @@ class _DashboardPageState extends State<DashboardPage> {
                         children: [
                           const Icon(Icons.lock_reset, color: MokaColors.brown),
                           const SizedBox(width: 12),
-                          Text(
-                            'Update User & Password',
-                            style: GoogleFonts.dmSans(),
-                          ),
+                          Text('Update Akun', style: GoogleFonts.dmSans()),
                         ],
                       ),
                     ),
@@ -1132,19 +1100,23 @@ class _DashboardPageState extends State<DashboardPage> {
                     fontWeight: FontWeight.bold,
                   ),
                 ),
-                MouseRegion(
-                  cursor: SystemMouseCursors.click,
-                  child: GestureDetector(
-                    onTap: () => setState(() => _currentIndex = 1),
-                    child: Text(
-                      'See all',
-                      style: GoogleFonts.dmSans(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        color: const Color(0xFFBC7081),
+                Row(
+                  children: [
+                    MouseRegion(
+                      cursor: SystemMouseCursors.click,
+                      child: GestureDetector(
+                        onTap: () => setState(() => _currentIndex = 1),
+                        child: Text(
+                          'See all',
+                          style: GoogleFonts.dmSans(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            color: const Color(0xFFBC7081),
+                          ),
+                        ),
                       ),
                     ),
-                  ),
+                  ],
                 ),
               ],
             ),
@@ -1206,7 +1178,46 @@ class _DashboardPageState extends State<DashboardPage> {
               ],
             ),
             const SizedBox(height: 16),
-            filteredProducts.isEmpty
+            _isLoadingProducts
+                ? const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(40),
+                      child: CircularProgressIndicator(color: MokaColors.brown),
+                    ),
+                  )
+                : _productsError != null
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        children: [
+                          const Icon(
+                            Icons.wifi_off,
+                            color: MokaColors.brownSoft,
+                            size: 36,
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            _productsError!,
+                            textAlign: TextAlign.center,
+                            style: GoogleFonts.dmSans(
+                              color: MokaColors.brownSoft,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          ElevatedButton(
+                            onPressed: _fetchProducts,
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: MokaColors.brown,
+                              foregroundColor: MokaColors.pinkSoft,
+                            ),
+                            child: const Text('Coba Lagi'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                : filteredProducts.isEmpty
                 ? Center(
                     child: Padding(
                       padding: const EdgeInsets.all(40),
@@ -1238,11 +1249,16 @@ class _DashboardPageState extends State<DashboardPage> {
                         ),
                         itemCount: filteredProducts.length,
                         itemBuilder: (context, index) {
-                          return ProductCardItem(
-                            product: filteredProducts[index],
-                            onImageOrTitleTap: () =>
-                                _showDescription(filteredProducts[index]),
-                            onAddTap: () => _addToCart(filteredProducts[index]),
+                          return MokaStaggerItem(
+                            index: index,
+                            playKey: _selectedCategory,
+                            child: ProductCardItem(
+                              product: filteredProducts[index],
+                              onImageOrTitleTap: () =>
+                                  _showDescription(filteredProducts[index]),
+                              onAddTap: () =>
+                                  _addToCart(filteredProducts[index]),
+                            ),
                           );
                         },
                       );
@@ -1267,11 +1283,34 @@ class _DashboardPageState extends State<DashboardPage> {
                 IndexedStack(
                   index: _currentIndex,
                   children: [
-                    _buildHomeTab(),
-                    MenuPage(products: products, onAddToCart: _addToCart),
-                    const SizedBox(),
-                    const PesananPage(),
-                    const AkunPage(),
+                    MokaStaggerItem(
+                      index: _currentIndex == 0 ? 0 : 7,
+                      playKey: _currentIndex,
+                      child: _buildHomeTab(),
+                    ),
+                    MokaStaggerItem(
+                      index: _currentIndex == 1 ? 0 : 7,
+                      playKey: _currentIndex,
+                      child: MenuPage(
+                        products: _products,
+                        onAddToCart: _addToCart,
+                      ),
+                    ),
+                    MokaStaggerItem(
+                      index: _currentIndex == 2 ? 0 : 7,
+                      playKey: _currentIndex,
+                      child: const SizedBox(),
+                    ),
+                    MokaStaggerItem(
+                      index: _currentIndex == 3 ? 0 : 7,
+                      playKey: _currentIndex,
+                      child: const PesananPage(),
+                    ),
+                    MokaStaggerItem(
+                      index: _currentIndex == 4 ? 0 : 7,
+                      playKey: _currentIndex,
+                      child: const AkunPage(),
+                    ),
                   ],
                 ),
 

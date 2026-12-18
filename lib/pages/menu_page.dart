@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-import 'moka_theme.dart';
+import '../theme/moka_theme.dart';
 import 'dashboard_page.dart';
-import 'menu_data.dart';
+import '../data/menu_data.dart';
+import '../services/produk_service.dart';
+import '../widgets/product_image.dart';
+import '../theme/moka_motion.dart';
 
 class MenuPage extends StatefulWidget {
   final List<Product> products;
@@ -23,10 +26,14 @@ class _MenuPageState extends State<MenuPage> {
   final ScrollController _scrollController = ScrollController();
   bool _showScrollToTop = false;
   String _selectedCategory = 'All';
+  List<Product> _products = [];
+  bool _isLoading = true;
+  String? _loadError;
 
   @override
   void initState() {
     super.initState();
+    _fetchProducts();
     // PERBAIKAN: Menambahkan logika listener agar tombol scroll muncul saat digulir > 250 piksel
     _scrollController.addListener(() {
       if (_scrollController.offset > 250 && !_showScrollToTop) {
@@ -52,16 +59,39 @@ class _MenuPageState extends State<MenuPage> {
   }
 
   // FUNGSI REFRESH KATA KUNCI UTAMA
-  Future<void> _handleRefresh() async {
-    // Simulasi jeda jaringan/sinkronisasi katalog POS (misal: 1 detik)
-    await Future.delayed(const Duration(milliseconds: 1000));
+  Future<bool> _fetchProducts() async {
     if (mounted) {
       setState(() {
-        // Reset kategori ke 'All' atau perbarui status state jika diperlukan
-        _selectedCategory = 'All';
+        _isLoading = true;
+        _loadError = null;
       });
+    }
 
-      // Tampilkan SnackBar kecil tanda refresh berhasil
+    try {
+      final fetchedProducts = await ProdukService.fetchProduk();
+      activeProducts = fetchedProducts;
+      if (!mounted) return true;
+      setState(() {
+        _products = fetchedProducts;
+        _isLoading = false;
+        _loadError = null;
+      });
+      return true;
+    } on Exception catch (error) {
+      if (!mounted) return false;
+      setState(() {
+        _isLoading = false;
+        _loadError = error.toString().replaceFirst('Exception: ', '');
+      });
+      return false;
+    }
+  }
+
+  Future<void> _handleRefresh() async {
+    final success = await _fetchProducts();
+    if (!mounted) return;
+    if (success) {
+      setState(() => _selectedCategory = 'All');
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -77,7 +107,7 @@ class _MenuPageState extends State<MenuPage> {
   }
 
   void _showDescription(Product p) {
-    showDialog(
+    showMokaDialog(
       context: context,
       builder: (_) => Dialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
@@ -89,14 +119,12 @@ class _MenuPageState extends State<MenuPage> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                ClipRRect(
+                ProductImage(
+                  imagePath: p.image,
+                  height: 200,
+                  width: double.infinity,
+                  fit: BoxFit.cover,
                   borderRadius: BorderRadius.circular(16),
-                  child: Image.asset(
-                    p.image,
-                    height: 200,
-                    width: double.infinity,
-                    fit: BoxFit.cover,
-                  ),
                 ),
                 const SizedBox(height: 16),
                 Text(
@@ -161,11 +189,16 @@ class _MenuPageState extends State<MenuPage> {
 
   @override
   Widget build(BuildContext context) {
-    List<Product> displayedProducts = _selectedCategory == 'All'
-        ? widget.products
-        : widget.products
-              .where((p) => p.category == _selectedCategory)
-              .toList();
+    final displayedProducts = _selectedCategory == 'All'
+        ? _products
+        : _products.where((p) => p.category == _selectedCategory).toList();
+    final categories = <String>{
+      'All',
+      'Signature',
+      'Coffee',
+      'Non-coffee',
+      ..._products.map((product) => product.category),
+    }.toList();
 
     return Stack(
       children: [
@@ -241,10 +274,15 @@ class _MenuPageState extends State<MenuPage> {
                         ),
                       ),
                       const SizedBox(width: 12),
-                      const Icon(
-                        Icons.point_of_sale_sharp,
-                        size: 54,
-                        color: MokaColors.brown,
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.point_of_sale_sharp,
+                            size: 54,
+                            color: MokaColors.brown,
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -256,15 +294,13 @@ class _MenuPageState extends State<MenuPage> {
                   scrollDirection: Axis.horizontal,
                   physics: const BouncingScrollPhysics(),
                   child: Row(
-                    children: ['All', 'Signature', 'Coffee', 'Non-coffee'].map((
-                      cat,
-                    ) {
+                    children: categories.map((cat) {
                       bool isSelected = _selectedCategory == cat;
                       return Padding(
                         padding: const EdgeInsets.only(right: 12),
-                        child: InkWell(
-                          onTap: () => setState(() => _selectedCategory = cat),
-                          borderRadius: BorderRadius.circular(20),
+                        child: MokaPressable(
+                          onTap: () =>
+                              setState(() => _selectedCategory = cat),
                           child: AnimatedContainer(
                             duration: const Duration(milliseconds: 200),
                             padding: const EdgeInsets.symmetric(
@@ -310,7 +346,48 @@ class _MenuPageState extends State<MenuPage> {
                 const SizedBox(height: 24),
 
                 // 3. Grid Daftar Produk
-                displayedProducts.isEmpty
+                _isLoading
+                    ? const Center(
+                        child: Padding(
+                          padding: EdgeInsets.all(40),
+                          child: CircularProgressIndicator(
+                            color: MokaColors.brown,
+                          ),
+                        ),
+                      )
+                    : _loadError != null
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Column(
+                            children: [
+                              const Icon(
+                                Icons.wifi_off,
+                                color: MokaColors.brownSoft,
+                                size: 36,
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                _loadError!,
+                                textAlign: TextAlign.center,
+                                style: GoogleFonts.dmSans(
+                                  color: MokaColors.brownSoft,
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              ElevatedButton(
+                                onPressed: _fetchProducts,
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: MokaColors.brown,
+                                  foregroundColor: MokaColors.pinkSoft,
+                                ),
+                                child: const Text('Coba Lagi'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      )
+                    : displayedProducts.isEmpty
                     ? Center(
                         child: Padding(
                           padding: const EdgeInsets.all(40),
@@ -346,12 +423,17 @@ class _MenuPageState extends State<MenuPage> {
                                 ),
                             itemCount: displayedProducts.length,
                             itemBuilder: (context, index) {
-                              return ProductCardItem(
-                                product: displayedProducts[index],
-                                onImageOrTitleTap: () =>
-                                    _showDescription(displayedProducts[index]),
-                                onAddTap: () => widget.onAddToCart(
-                                  displayedProducts[index],
+                              return MokaStaggerItem(
+                                index: index,
+                                playKey: _selectedCategory,
+                                child: ProductCardItem(
+                                  product: displayedProducts[index],
+                                  onImageOrTitleTap: () => _showDescription(
+                                    displayedProducts[index],
+                                  ),
+                                  onAddTap: () => widget.onAddToCart(
+                                    displayedProducts[index],
+                                  ),
                                 ),
                               );
                             },
